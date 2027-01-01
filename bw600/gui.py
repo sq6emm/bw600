@@ -111,6 +111,10 @@ class App(tk.Tk):
         self.csv_file = None
         self.csv_writer = None
         self.raw_enabled = tk.BooleanVar(value=False)
+        # Plain copy for _raw_cb: other threads can't read Tk variables while the main thread
+        # waits for them in on_close(), and the stop would then never be confirmed.
+        self.raw_on = False
+        self.raw_enabled.trace_add("write", lambda *_a: setattr(self, "raw_on", self.raw_enabled.get()))
         self.settings_loaded = False
         self.run_started: float | None = None
         self.run_elapsed = 0.0
@@ -533,7 +537,7 @@ class App(tk.Tk):
         self.connect()
 
     def _raw_cb(self, direction, data):
-        if self.raw_enabled.get():
+        if self.raw_on:
             self.events.put(("raw", (direction, data)))
 
     def _need_dev(self) -> bool:
