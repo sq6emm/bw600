@@ -1,4 +1,4 @@
-"""Linux hidraw transport and background poller for the ATORCH BW600."""
+"""USB HID transport (Linux hidraw, macOS hidapi) and background poller for the ATORCH BW600."""
 
 from __future__ import annotations
 
@@ -7,13 +7,18 @@ import glob
 import json
 import os
 import select
+import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 
+from . import macusb
 from . import protocol as p
 from .alarms import AlarmConfig, AlarmEvent, AlarmMonitor
+
+IS_MACOS = sys.platform == "darwin"
 
 
 @dataclass
@@ -23,8 +28,16 @@ class DeviceInfo:
     serial: str
 
 
+class DeviceError(Exception):
+    pass
+
+
 def find_devices() -> list[DeviceInfo]:
-    """Return all hidraw nodes that belong to a BW600 (0483:5750)."""
+    """Return all connected BW600s (USB 0483:5750)."""
+    return _find_hidapi() if IS_MACOS else _find_hidraw()
+
+
+def _find_hidraw() -> list[DeviceInfo]:
     found = []
     want = f"{p.VID:08X}:{p.PID:08X}"
     for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
@@ -42,8 +55,23 @@ def find_devices() -> list[DeviceInfo]:
     return found
 
 
-class DeviceError(Exception):
-    pass
+def _hidapi():
+    """The hidapi module; imported on demand, as only USB on macOS needs it."""
+    try:
+        import hid
+    except ImportError as e:
+        raise DeviceError("USB on macOS needs the 'hidapi' package: pip install -r requirements.txt") from e
+    return hid
+
+
+def _find_hidapi() -> list[DeviceInfo]:
+    found = {}   # by path: hidapi lists a device once per HID usage
+    for d in _hidapi().enumerate(p.VID, p.PID):
+        path = d["path"].decode()
+        # Same form as the kernel's HID_NAME on Linux: "<manufacturer> <product>".
+        name = " ".join(s for s in (d["manufacturer_string"], d["product_string"]) if s)
+        found.setdefault(path, DeviceInfo(path, name or "ATORCH BW600", d["serial_number"] or ""))
+    return list(found.values())
 
 
 class CalibrationLocked(DeviceError):
@@ -147,6 +175,70 @@ class HidrawDevice:
             pass
 
 
+class HidapiDevice:
+    """Same interface as HidrawDevice, for macOS."""
+
+    close_timeout = 1.0     # s: the most close() waits for a read or write in progress
+
+    def __init__(self, path: str):
+        self.path = path
+        self._lock = threading.Lock()
+        self._closed = False
+        self._hid = _hidapi().device()
+        try:
+            self._hid.open_path(path.encode())
+        except OSError as e:
+            reason = self._hid.error()
+            if "exclusive access" in reason:    # macOS lets only one program open the device
+                reason = "it is in use by another program (is BW600 Control already running?)"
+            raise DeviceError(f"Cannot open {path}: {reason}") from e
+        try:
+            macusb.set_idle(path)       # without it the BW600 never replies
+        except (OSError, ValueError) as e:
+            self._hid.close()
+            raise DeviceError(f"Cannot set up {path}: {e}") from e
+
+    @contextmanager
+    def _io(self):
+        """hidapi frees the handle on close, so closing it during a call in another
+        thread would crash: a call still running at close() closes the handle itself."""
+        with self._lock:
+            if self._closed:
+                raise DeviceError("the device is closed")
+            try:
+                yield
+            finally:
+                if self._closed:
+                    self._hid.close()
+
+    def write(self, report: bytes) -> None:
+        # Leading 0x00 = "no report ID"; hidapi strips it and sends 64 bytes.
+        with self._io():
+            if self._hid.write(b"\x00" + p.pad(report)) < 0:     # doesn't raise
+                raise DeviceError(f"write failed: {self._hid.error()}")
+
+    def read(self, timeout: float) -> bytes | None:
+        with self._io():
+            try:
+                # At least 1 ms: hidapi takes 0 as "wait forever".
+                data = self._hid.read(256, max(1, round(timeout * 1000)))
+            except OSError as e:
+                raise DeviceError(f"read failed: {e}") from e
+        return bytes(data) or None
+
+    def close(self) -> None:
+        self._closed = True
+        if self._lock.acquire(timeout=self.close_timeout):
+            try:
+                self._hid.close()
+            finally:
+                self._lock.release()
+
+
+def open_device(path: str) -> HidrawDevice | HidapiDevice:
+    return HidapiDevice(path) if IS_MACOS else HidrawDevice(path)
+
+
 class BW600:
     """High level BW600 client.
 
@@ -165,7 +257,7 @@ class BW600:
         else:
             self.info = next((d for d in find_devices() if d.path == path),
                              DeviceInfo(path, "ATORCH BW600", ""))
-        self.dev = HidrawDevice(path)
+        self.dev = open_device(path)
         self._init_state(interval)
 
     # Everything a connection can do; subclasses (e.g. WiFi) narrow this down.

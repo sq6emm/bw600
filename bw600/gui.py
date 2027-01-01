@@ -125,6 +125,9 @@ class App(tk.Tk):
         self._style()
         self._build()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+        if self.tk.call("tk", "windowingsystem") == "aqua":
+            # Cmd+Q and Quit in the menu or Dock would otherwise exit without switching the load off.
+            self.createcommand("::tk::mac::Quit", self.on_close)
         self.after(100, self.connect)
         self.after(REFRESH_MS, self.refresh)
 

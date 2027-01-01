@@ -1,4 +1,5 @@
 # Runtime dependencies. Tkinter is not on PyPI: install it from the system
-# (Debian/Ubuntu: sudo apt install python3-tk).
+# (Debian/Ubuntu: sudo apt install python3-tk; macOS with Homebrew: brew install python-tk).
 matplotlib>=3.5    # charts
+hidapi>=0.14; sys_platform == "darwin"    # USB on macOS (Linux uses /dev/hidraw* directly)
 tinytuya>=1.13     # WiFi connection to the BW600-DK (optional: USB works without it)

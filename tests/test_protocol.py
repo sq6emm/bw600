@@ -215,7 +215,7 @@ class _FakeHid:
 @pytest.fixture
 def dev(monkeypatch, tmp_path):
     import bw600.device as d
-    monkeypatch.setattr(d, "HidrawDevice", _FakeHid)
+    monkeypatch.setattr(d, "open_device", _FakeHid)
     monkeypatch.setattr(d, "find_devices", lambda: [])
     monkeypatch.setattr(d, "BACKUP_DIR", str(tmp_path))
     return d.BW600("/dev/null")

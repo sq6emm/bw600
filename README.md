@@ -1,12 +1,14 @@
-# ATORCH BW600 / BW600-DK control for Linux
+# ATORCH BW600 / BW600-DK control for Linux and macOS
 
 by SQ6EMM
 
 ![BW600 control app: a 5 A discharge stopped at the 9 V cut-off](docs/screenshot.png)
 
-Desktop application and CLI for the ATORCH BW600 and BW600-DK (WiFi/Bluetooth) electronic load and battery tester (firmware V2.0.5), over its USB-HID cable (`0483:5750`). Both models report themselves over USB as `ATORCH BW600` and run byte-identical firmware. This app was developed and tested on a BW600-DK. It needs only Python 3.10+ with Tkinter and matplotlib, and talks to `/dev/hidraw*` directly.
+Desktop application and CLI for the ATORCH BW600 and BW600-DK (WiFi/Bluetooth) electronic load and battery tester (firmware V2.0.5), over its USB-HID cable (`0483:5750`). Both models report themselves over USB as `ATORCH BW600` and run byte-identical firmware. This app was developed and tested on a BW600-DK. It needs only Python 3.10+ with Tkinter and matplotlib. On Linux it talks to `/dev/hidraw*` directly; on macOS it uses the `hidapi` package.
 
 ## Setup
+
+### Linux
 
 ```sh
 git clone https://github.com/sq6emm/bw600.git && cd bw600
@@ -17,7 +19,23 @@ python3 -m venv .venv
 .venv/bin/python -m bw600                   # start the GUI
 ```
 
-`requirements.txt` lists the runtime dependencies. `tinytuya` is only needed for the WiFi connection; USB works without it. For the tests, use `.venv/bin/pip install -r requirements-dev.txt`, then `.venv/bin/python -m pytest`. If your system already has matplotlib (`sudo apt install python3-matplotlib`), plain `python3 -m bw600` also works over USB, with no virtual environment.
+### macOS
+
+With [Homebrew](https://brew.sh) (the Python that comes with macOS is too old):
+
+```sh
+git clone https://github.com/sq6emm/bw600.git && cd bw600
+brew install python python-tk               # Python with Tkinter
+"$(brew --prefix)/bin/python3" -m venv .venv
+.venv/bin/pip install -r requirements.txt   # matplotlib, hidapi for USB, and tinytuya for WiFi
+.venv/bin/python -m bw600                   # start the GUI
+```
+
+There's no driver or udev rule to install. macOS lets only one program use the device at a time, so close the GUI before using the CLI over USB (and the other way round).
+
+### Dependencies
+
+`requirements.txt` lists the runtime dependencies. `tinytuya` is only needed for the WiFi connection; USB works without it. `hidapi` is only installed on macOS, where USB needs it. For the tests, use `.venv/bin/pip install -r requirements-dev.txt`, then `.venv/bin/python -m pytest`. On Linux, if your system already has matplotlib (`sudo apt install python3-matplotlib`), plain `python3 -m bw600` also works over USB, with no virtual environment.
 
 ## GUI
 
@@ -86,7 +104,7 @@ I reverse-engineered this from the vendor's Windows software.
 - Frame: `55 05 <addr=01> <cmd> d0 d1 d2 d3 EE FF`, zero-padded to 64 bytes.
 - Floats are big-endian IEEE-754.
 
-**Device to host:** 64 bytes, `AA 05 <addr> <type> … EE FF`.
+**Device to host:** 64 bytes, `AA 05 <addr> <type> … EE FF`. After being plugged in, the device carries out commands but sends nothing back until the host has sent the standard HID `SET_IDLE` request. Linux does this by itself; on macOS the app does it (`bw600/macusb.py`).
 
 - **Type `03`, settings:** 11 big-endian floats starting at offset 4, in this order: set value, temperature/voltage/current calibration, cut-off voltage, full voltage, full current, OCP, OPP, NTC OTP, MOS OTP. After them come these bytes: mode, language, working brightness, standby brightness, standby time, time-limit hours, time-limit minutes, cycle count.
 - **Type `05`, live data:** little-endian u32 values ÷ 1000, starting at offset 8, in this order: V, A, W, Ω, Wh, mAh, then the CPU, probe and MOS temperatures and the fan duty (%). Byte `0x34` is the run flag, and byte `0x3C` holds the sign bits.

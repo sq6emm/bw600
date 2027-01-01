@@ -115,7 +115,11 @@ def confirm_calibration(args, description: str) -> bool:
 
 
 def cmd_firmware(args) -> int:
-    devs = find_devices()
+    try:
+        devs = find_devices()
+    except DeviceError as e:    # the published versions can still be shown
+        print(f"warning: {e}", file=sys.stderr)
+        devs = []
     installed = fw.parse_version(devs[0].name) if devs else None
     print("Installed :", "V" + ".".join(map(str, installed)) if installed else "unknown (no device)")
     try:
@@ -193,7 +197,7 @@ def cmd_raw(dev: BW600, args) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="bw600", description="ATORCH BW600 electronic load control — by SQ6EMM")
-    ap.add_argument("--device", help="hidraw node (default: auto-detect)")
+    ap.add_argument("--device", help="device path as shown by 'list' (default: auto-detect)")
     ap.add_argument("--wifi", action="store_true",
                     help="connect over WiFi (BW600-DK; needs tinytuya and ~/.config/bw600/tuya/devices.json)")
     sub = ap.add_subparsers(dest="cmd")
@@ -242,7 +246,11 @@ def main(argv=None) -> int:
     if args.cmd == "firmware":
         return cmd_firmware(args)
     if args.cmd == "list":
-        devs = find_devices()
+        try:
+            devs = find_devices()
+        except DeviceError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
         for d in devs:
             print(f"{d.path}  {d.name}  serial={d.serial}")
         if not devs:
